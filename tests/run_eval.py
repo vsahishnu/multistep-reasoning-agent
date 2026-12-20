@@ -1,12 +1,15 @@
 """Run every test question through the real agent and log the results.
 
-    python tests/run_eval.py
+    python tests/run_eval.py                    # all questions
+    python tests/run_eval.py --easy 3 --tricky 2  # a quick sample
 
 Writes logs/eval_run.jsonl (full JSON per question) and logs/eval_run.md (summary table).
 Free OpenRouter models allow a limited number of requests per day; this uses about 3 per question.
 """
+import argparse
 import json
 import logging
+import os
 import pathlib
 import sys
 import time
@@ -21,9 +24,13 @@ logging.basicConfig(filename=LOGS / "agent.log", level=logging.INFO, format="%(a
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--easy", type=int, default=len(EASY), help="how many easy questions to run")
+    parser.add_argument("--tricky", type=int, default=len(TRICKY), help="how many tricky questions to run")
+    args = parser.parse_args()
     rows = []
     with open(LOGS / "eval_run.jsonl", "w") as out:
-        for group, cases in (("easy", EASY), ("tricky", TRICKY)):
+        for group, cases in (("easy", EASY[: args.easy]), ("tricky", TRICKY[: args.tricky])):
             for case in cases:
                 started = time.time()
                 result = solve(case["q"])
@@ -46,6 +53,8 @@ def main() -> None:
         lines.append(f"| {i} | {r['group']} | {r['question']} | {r['result']['answer']} | {r['result']['status']} | "
                      f"{r['verifier_passed']} | {r['retried']} | {r['correct']} |")
     correct = sum(r["correct"] for r in rows)
+    model = os.environ.get("LLM_MODEL", "default")
+    lines.insert(0, f"Model: `{model}`, {len(rows)} questions, total {round(sum(r['seconds'] for r in rows))} s\n")
     lines.append(f"\n**{correct}/{len(rows)} correct**, {sum(r['retried'] for r in rows)} retried.")
     (LOGS / "eval_run.md").write_text("\n".join(lines) + "\n")
     print(f"\n{correct}/{len(rows)} correct. Logs in logs/eval_run.jsonl and logs/eval_run.md")
