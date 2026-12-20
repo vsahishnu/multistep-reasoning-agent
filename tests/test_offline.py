@@ -41,6 +41,13 @@ class ToolsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             safe_eval("__import__('os').system('ls')")
 
+    def test_parse_json_drops_think_block(self):
+        self.assertEqual(parse_json('<think>maybe {x}?</think>{"a": 2}'), {"a": 2})
+
+    def test_parse_json_reads_inkling_answer_block(self):
+        raw = '<|message_model|><|content_thinking|>try {x}<|end_message|><|message_model|><|content_text|>{"a": 3}<|end_message|>'
+        self.assertEqual(parse_json(raw), {"a": 3})
+
     def test_parse_json_strips_fences(self):
         self.assertEqual(parse_json('Sure:\n```json\n{"a": 1}\n```'), {"a": 1})
 

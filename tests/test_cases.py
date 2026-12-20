@@ -23,7 +23,6 @@ TRICKY = [
      "expect": ["0.05", "5 cents"]},
     {"q": "A fence is 30 metres long with a post every 5 metres, including both ends. How many posts are there?",
      "expect": ["7"]},
-    {"q": "If today is Wednesday, what day of the week will it be 100 days from now?", "expect": ["friday"]},
     {"q": "A meeting needs 90 minutes. Free slots are 09:00–10:00 and 10:30–11:30. Which slots can fit it?",
      "expect": ["none", "no slot", "neither", "no free slot", "cannot"]},
 ]

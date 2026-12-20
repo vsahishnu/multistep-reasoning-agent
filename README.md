@@ -12,7 +12,11 @@ pip install -r requirements.txt
 
 export OPENROUTER_API_KEY=sk-or-...        # any OpenRouter key; free models work
 
-python agent.py                             # interactive: type questions
+uvicorn app:app --reload                    # main interface: POST /solve, docs at localhost:8000/docs
+curl -X POST localhost:8000/solve -H 'Content-Type: application/json' \
+     -d '{"question": "If a train leaves at 14:30 and arrives at 18:05, how long is the journey?"}'
+
+python agent.py                             # CLI alternative: type questions
 python agent.py "If a train leaves at 14:30 and arrives at 18:05, how long is the journey?"
 
 python tests/run_eval.py                    # full test suite against the real LLM
@@ -23,7 +27,9 @@ python -m unittest discover tests           # offline tests, no key needed
 
 | Provider | Settings |
 |---|---|
-| OpenRouter (default) | `OPENROUTER_API_KEY`, optional `LLM_MODEL` (default `meta-llama/llama-3.3-70b-instruct:free`) |
+| OpenRouter (default) | `OPENROUTER_API_KEY`, optional `LLM_MODEL` (default `z-ai/glm-5.3:free`) |
+| Local LM Studio | `lms server start`, then `LLM_BASE_URL=http://localhost:1234/v1`, `LLM_MODEL=<model id from lms ls>` (no key) |
+| Local MLX (Inkling 2 Mini, 3-bit, 14.7 GB) | `python -m mlx_lm.server --model barozp/Inkling-2-Mini-MLX-3bit --prefill-step-size 512` (mlx-lm PR #2086 branch), then `LLM_BASE_URL=http://localhost:8080/v1`, `LLM_MODEL=barozp/Inkling-2-Mini-MLX-3bit`, `LLM_REASONING_EFFORT=low` |
 | Local Ollama | `LLM_BASE_URL=http://localhost:11434/v1`, `LLM_MODEL=qwen2.5:7b` (no key) |
 | OpenAI | `LLM_BASE_URL=https://api.openai.com/v1`, `LLM_API_KEY=sk-...`, `LLM_MODEL=gpt-4o-mini` |
 
@@ -51,7 +57,7 @@ The executor's full working notes (the long reasoning) are written to `logs/agen
 ## How it works
 
 ```
-question
+POST /solve {question}
    │
    ▼
 Planner (LLM) ── numbered plan, no solving
@@ -77,8 +83,9 @@ Verifier
 | `reasoner/checks.py` | The three checks |
 | `reasoner/tools.py` | `safe_eval`: arithmetic only, built on `ast`, never `eval()` |
 | `reasoner/llm.py` | One OpenAI-compatible client, JSON parsing, rate-limit retries |
+| `app.py` | FastAPI: `POST /solve {"question": ...}` returns the JSON; `GET /health` |
 | `agent.py` | CLI |
-| `tests/test_cases.py` | 8 easy + 6 tricky questions with expected answers |
+| `tests/test_cases.py` | 8 easy + 5 tricky questions with expected answers |
 | `tests/run_eval.py` | Runs them, writes `logs/eval_run.jsonl` and `logs/eval_run.md` |
 | `tests/test_offline.py` | Unit tests with a scripted fake LLM (success, retry, give-up, schema) |
 
