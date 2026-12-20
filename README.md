@@ -103,12 +103,6 @@ Verifier
 - Doing plan + solve in one prompt gave plans that were written after the answer, to justify it. That's why they're split.
 - Free-text answers are hard to compare exactly ("3h 35m" vs "215 minutes"), so the verifier compares meaning and the eval accepts a few forms of each answer.
 
-**With more time**
-- Typed outputs (JSON schema / function calling) instead of parsing text.
-- A deterministic time and date tool (durations across midnight, weekday arithmetic) the executor can call.
-- Majority voting: run the executor 2–3 times and verify the most common answer.
-- A larger test set with exact expected values and per-category accuracy.
-
 ## Assumptions
 
 - Questions are short, self-contained math, time or logic problems in English.
@@ -122,3 +116,16 @@ Verifier
 Last run was on Inkling 2 Mini (3-bit MLX) locally on my MacBook (M5 Pro): 13/13 correct, no retries, ~34s per question. I also spot-checked on OpenRouter with `z-ai/glm-5.3:free`.
 
 For debugging, every LLM call (request, raw response with thinking, tokens, latency, errors) is written to `logs/llm_trace.jsonl`, and `logs/agent.log` has one line per attempt. These two aren't committed.
+
+## Improvements
+
+Things I'd add next, roughly in order:
+
+- **Structured outputs.** Use JSON schema / function calling where the provider supports it, instead of parsing JSON out of free text.
+- **A real calculator tool.** Give the executor a `calculate` tool (and a small time/date helper for midnight crossings and weekdays) instead of only rechecking after the fact. Keep the Python recheck as a safety net.
+- **Majority voting.** Run the executor 2-3 times and verify the most common answer. Costs more calls but catches one-off slips.
+- **Smarter retries.** Right now a retry re-plans from scratch. If only the arithmetic failed, re-running just the executor would be cheaper.
+- **Bigger eval.** More questions per category (time, percentages, constraints, trick questions), exact expected values, and accuracy per category, run on a couple of models to compare.
+- **Async + streaming.** Make the FastAPI endpoint async and stream which phase it's in, since one question takes 20-40s.
+- **Caching.** Cache answers for repeated questions, and add basic rate limiting on `/solve`.
+- **Observability.** Move the JSONL traces to something like Langfuse so runs can be searched and compared.
