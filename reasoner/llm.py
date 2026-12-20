@@ -10,13 +10,24 @@ Configure with environment variables:
 """
 import json
 import os
+import pathlib
 import re
 import time
+import uuid
 
 from openai import APIError, OpenAI, RateLimitError
 
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_MODEL = "z-ai/glm-5.3:free"
+TRACE_FILE = pathlib.Path(os.environ.get("LLM_TRACE_FILE", "logs/llm_trace.jsonl"))
+
+
+def trace(record: dict) -> None:
+    """Append one JSON line per LLM call: the exact payload sent and the raw text received.
+    Read it with: tail -n 5 logs/llm_trace.jsonl | python -m json.tool --json-lines"""
+    TRACE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    with TRACE_FILE.open("a") as f:
+        f.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
 class LLMError(Exception):
@@ -55,16 +66,24 @@ class LLMClient:
         """One chat call that must return a JSON object.
         Retries on rate limits (free tiers hit them) and on unparseable output."""
         last_error = None
+        payload = {
+            "model": self.model,
+            "temperature": 0,
+            "max_tokens": self.max_tokens,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+        }
+        call_id = uuid.uuid4().hex[:8]
         for attempt in range(attempts):
+            started = time.time()
+            record = {"call_id": call_id, "attempt": attempt, "base_url": str(self.client.base_url), "request": payload}
             try:
-                response = self.client.chat.completions.create(
-                    model=self.model,
-                    temperature=0,
-                    max_tokens=self.max_tokens,
-                    extra_body=self.extra_body,
-                    messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
-                )
-                return parse_json(response.choices[0].message.content or "")
+                response = self.client.chat.completions.create(**payload, extra_body=self.extra_body)
+                text = response.choices[0].message.content or ""
+                record.update(raw_response=text, finish_reason=response.choices[0].finish_reason,
+                              usage=response.usage.model_dump() if response.usage else None)
+                parsed = parse_json(text)
+                record.update(ok=True, parsed=parsed)
+                return parsed
             except RateLimitError as e:
                 last_error = e
                 time.sleep(10 * (attempt + 1))
@@ -73,4 +92,9 @@ class LLMClient:
             except APIError as e:
                 last_error = e
                 time.sleep(2)
+            finally:
+                record["seconds"] = round(time.time() - started, 2)
+                if last_error is not None and not record.get("ok"):
+                    record.update(ok=False, error=f"{type(last_error).__name__}: {last_error}")
+                trace(record)
         raise LLMError(f"LLM call failed after {attempts} attempts: {last_error}")
