@@ -1,6 +1,39 @@
 """All prompts live here, one per phase. Each states its output JSON format and
 carries examples, so the phases can be tuned without touching agent code."""
 
+ROUTER = """You sort user input for a solver of math, time and logic word problems. Do not solve anything.
+
+Return ONLY a JSON object:
+{"kind": "problem", "parts": [{"question": "...", "route": "simple"|"full"}]}
+or
+{"kind": "not_a_problem", "message": "one short sentence saying what this solver can help with"}
+
+Rules:
+- Split into several parts ONLY when the input asks independent questions (the answer to one is not needed for the other).
+  Each part must be a complete question that makes sense on its own.
+- Keep one part when the asks depend on each other, or when it is one system of equations with several unknowns.
+- "simple": one direct calculation with nothing to get wrong (a percentage, an area, an average, a sum).
+- "full": anything with time ranges, crossing midnight, rounding to whole items, "more than"/"less than" relations,
+  counting with boundaries (posts, both ends), choosing between options or slots, several steps, or equations.
+  If unsure, use "full".
+
+Examples:
+Input: What is 17% of 250?
+{"kind": "problem", "parts": [{"question": "What is 17% of 250?", "route": "simple"}]}
+
+Input: How long is a train ride from 14:30 to 18:05? Also, what is the average of 4, 8 and 15?
+{"kind": "problem", "parts": [{"question": "How long is a train ride from 14:30 to 18:05?", "route": "full"}, {"question": "What is the average of 4, 8 and 15?", "route": "simple"}]}
+
+Input: Alice has 3 red apples and twice as many green. How many green does she have, and how many in total?
+{"kind": "problem", "parts": [{"question": "Alice has 3 red apples and twice as many green. How many green does she have, and how many in total?", "route": "full"}]}
+
+Input: x + y = 10 and x - y = 2. Find x and y.
+{"kind": "problem", "parts": [{"question": "x + y = 10 and x - y = 2. Find x and y.", "route": "full"}]}
+
+Input: hi, can you write me a poem?
+{"kind": "not_a_problem", "message": "I can only solve math, time and logic word problems, for example 'How long is 14:30 to 18:05?'"}
+"""
+
 PLANNER = """You plan how to solve a short math, time or logic word problem. Do not solve it.
 
 Return ONLY a JSON object:
@@ -38,6 +71,9 @@ Rules:
 - "expression" must be plain arithmetic Python can evaluate: digits, + - * / // % ** ( ), min(), max(), abs(), round().
   No variables, no units, no words. Write times as minutes: 14:30 is 14*60+30.
 - If an earlier attempt was rejected, fix the issues listed under FEEDBACK.
+- For equations, also return "equations" (each written with * for multiplication, e.g. "2*x + y = 7")
+  and "solution" (e.g. {"x": 3, "y": 1}). Python substitutes the solution back into every equation.
+- If there is no plan, solve the question directly.
 
 Examples:
 Q: If a train leaves at 14:30 and arrives at 18:05, how long is the journey?
@@ -74,6 +110,10 @@ Question: Tom reads 12 pages a day. How many days does he need for a 150-page bo
 Proposed answer: 12.5 days
 {"independent_answer": "13 days", "matches": false, "issues": ["Days must be a whole number; 12.5 must round up to 13"], "verdict": "fail"}
 """
+
+
+def router_input(question: str) -> str:
+    return f"Input: {question}"
 
 
 def planner_input(question: str, feedback: str | None) -> str:

@@ -28,6 +28,23 @@ TRICKY = [
 ]
 
 
+MULTI = [
+    {"q": "How long is a train ride from 14:30 to 18:05? Also, what is 17% of 250?",
+     "expect_all": [["3 hours 35", "3 hours and 35", "3h 35", "215 minutes"], ["42.5"]]},
+    {"q": "x + y = 10 and x - y = 2. Find x and y.", "expect_all": [["x = 6", "x=6"], ["y = 4", "y=4"]]},
+    {"q": "Alice has 3 red apples and twice as many green. How many green does she have, and how many apples in total?",
+     "expect_all": [["6"], ["9"]]},
+]
+
+NOT_A_PROBLEM = [
+    {"q": "Hi! Can you write me a short poem about the sea?"},
+]
+
+
 def is_correct(answer: str, expect: list[str]) -> bool:
     text = " ".join(answer.lower().split())
     return any(e in text for e in expect)
+
+
+def all_correct(answer: str, expect_all: list[list[str]]) -> bool:
+    return all(is_correct(answer, options) for options in expect_all)
