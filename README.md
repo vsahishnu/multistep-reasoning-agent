@@ -2,7 +2,7 @@
 
 **Author:** Sethuraman V
 
-A small agent that solves math, time and logic word problems in three phases (plan, execute, verify), checks its own work, retries with feedback when a check fails, and returns only the final answer and a short explanation to the user.
+Solves small math / time / logic word problems in three steps: plan, execute, verify. If the verify step fails it retries (max 2) with the failure reasons as feedback. The user only gets the answer and a short explanation; the full working goes to the logs.
 
 ## How to run
 
@@ -23,15 +23,13 @@ python tests/run_eval.py                    # full test suite against the real L
 python -m unittest discover tests           # offline tests, no key needed
 ```
 
-**Other providers.** The client speaks the OpenAI-compatible API, so swapping is configuration only:
+Any OpenAI-compatible endpoint works, it's just env vars:
 
 | Provider | Settings |
 |---|---|
 | OpenRouter (default) | `OPENROUTER_API_KEY`, optional `LLM_MODEL` (default `z-ai/glm-5.3:free`) |
-| Local LM Studio | `lms server start`, then `LLM_BASE_URL=http://localhost:1234/v1`, `LLM_MODEL=<model id from lms ls>` (no key) |
 | Local MLX (Inkling 2 Mini, 3-bit, 14.7 GB) | `python -m mlx_lm.server --model barozp/Inkling-2-Mini-MLX-3bit --prefill-step-size 512` (mlx-lm PR #2086 branch), then `LLM_BASE_URL=http://localhost:8080/v1`, `LLM_MODEL=barozp/Inkling-2-Mini-MLX-3bit`, `LLM_REASONING_EFFORT=low` |
 | Local Ollama | `LLM_BASE_URL=http://localhost:11434/v1`, `LLM_MODEL=qwen2.5:7b` (no key) |
-| OpenAI | `LLM_BASE_URL=https://api.openai.com/v1`, `LLM_API_KEY=sk-...`, `LLM_MODEL=gpt-4o-mini` |
 
 ## Output
 
@@ -52,7 +50,7 @@ python -m unittest discover tests           # offline tests, no key needed
 }
 ```
 
-The executor's full working notes (the long reasoning) are written to `logs/agent.log`, never to the user-facing fields.
+The executor's working notes only go to `logs/agent.log`.
 
 ## How it works
 
@@ -78,7 +76,7 @@ Verifier
 
 | File | What it does |
 |---|---|
-| `reasoner/prompts.py` | **All prompts**: planner, executor, verifier, each with an output format and examples |
+| `reasoner/prompts.py` | All three prompts (planner, executor, verifier) with output format and examples |
 | `reasoner/agent.py` | The loop: `solve(question) -> dict` |
 | `reasoner/checks.py` | The three checks |
 | `reasoner/tools.py` | `safe_eval`: arithmetic only, built on `ast`, never `eval()` |
@@ -91,18 +89,19 @@ Verifier
 
 ## Prompt design
 
-- **Separate jobs, separate prompts.** The planner is told not to solve, so it can't anchor the executor on a wrong number. The verifier never sees the executor's working, only the question and the proposed answer, so its re-solve is independent rather than a rubber stamp.
-- **Numbers as expressions.** LLMs are weak at arithmetic but good at setting it up. The executor must write every computation as a plain expression (`(18*60+5) - (14*60+30)`), and Python recomputes it. Times are written as minutes, which removes the 60-vs-100 mistakes.
-- **JSON with examples.** Every prompt fixes its output as one JSON object and gives 2–3 worked examples. The verifier's examples are deliberately failures (a negative duration across midnight, 12.5 days that should round up), which teaches it what to look for.
-- **Feedback on retry.** The details of the failed checks are passed to both the planner and the executor on the next attempt, so a retry is a correction, not a re-roll.
-- **Cheap checks first.** If the Python recheck already failed, the verifier LLM call is skipped, since we will retry anyway. This matters on free-tier rate limits.
+- Planner only plans, it's told not to solve. Otherwise it tends to fix on a number early and the executor just copies it.
+- Verifier only sees the question and the proposed answer, not the executor's working, so it actually re-solves instead of agreeing with it.
+- LLMs are bad at arithmetic but fine at writing it down, so the executor has to give every calculation as a plain expression (e.g. `(18*60+5) - (14*60+30)`) and Python recomputes it. Times are converted to minutes for the same reason.
+- Every prompt asks for one JSON object and has 2-3 examples. The verifier examples are mostly wrong answers (negative duration across midnight, 12.5 days instead of 13) so it knows what to look for.
+- On retry, the failed check details go to both planner and executor, so the retry fixes the specific problem.
+- If the Python recheck already failed, the verifier LLM call is skipped. Saves calls on free-tier limits.
 
-**What didn't work well / what I ran into**
+**What didn't work / issues I hit**
 - The first free model I picked (`llama-3.3-70b-instruct:free`) had been removed from OpenRouter, and Gemma 4's free provider returned 429 rate-limit errors. Model ids are configuration (`LLM_MODEL`), so switching to `z-ai/glm-5.3:free` needed no code change.
 - Reasoning models put their thinking around the JSON (`<think>…</think>` in Qwen-style models, `<|content_thinking|>…<|content_text|>` in Inkling 2 Mini served raw by mlx-lm). The thinking itself can contain braces, so "take the first {…}" broke; `parse_json` now drops the thinking block first. Each format has an offline test.
 - Reasoning models can loop; every call is capped with `LLM_MAX_TOKENS` and `reasoning_effort=low` is passed where the chat template supports it.
-- A single prompt that plans and solves together tends to write the plan after the fact to justify its answer. Splitting the phases avoids that.
-- Free-text answers are hard to compare exactly ("3h 35m" vs "215 minutes"), so the verifier compares meaning, and the test suite uses a list of accepted forms.
+- Doing plan + solve in one prompt gave plans that were written after the answer, to justify it. That's why they're split.
+- Free-text answers are hard to compare exactly ("3h 35m" vs "215 minutes"), so the verifier compares meaning and the eval accepts a few forms of each answer.
 
 **With more time**
 - Typed outputs (JSON schema / function calling) instead of parsing text.
@@ -120,6 +119,6 @@ Verifier
 
 `logs/eval_run.md` is the summary table, `logs/eval_run.jsonl` has the full JSON per question (question, final output, verifier passed, retried).
 
-Latest run: **Inkling 2 Mini, 3-bit MLX, running locally** on a MacBook Pro M5 Pro: **13/13 correct, 0 retries**, about 34 s per question (3 LLM calls each). The same agent also ran on OpenRouter (`z-ai/glm-5.3:free`) for spot checks.
+Last run was on Inkling 2 Mini (3-bit MLX) locally on my MacBook (M5 Pro): 13/13 correct, no retries, ~34s per question. I also spot-checked on OpenRouter with `z-ai/glm-5.3:free`.
 
-**Debugging:** every LLM call is traced to `logs/llm_trace.jsonl` (exact request, raw response including thinking, parsed JSON, token usage, latency, errors); `logs/agent.log` has one line per attempt (plan, working notes, checks). Both are git-ignored except the eval logs.
+For debugging, every LLM call (request, raw response with thinking, tokens, latency, errors) is written to `logs/llm_trace.jsonl`, and `logs/agent.log` has one line per attempt. These two aren't committed.
