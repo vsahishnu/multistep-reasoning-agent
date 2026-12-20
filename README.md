@@ -86,7 +86,7 @@ Verifier
 | `app.py` | FastAPI: `POST /solve {"question": ...}` returns the JSON; `GET /health` |
 | `agent.py` | CLI |
 | `tests/test_cases.py` | 8 easy + 5 tricky questions with expected answers |
-| `tests/run_eval.py` | Runs them, writes `logs/eval_run.jsonl` and `logs/eval_run.md` |
+| `tests/run_eval.py` | Runs them (`--easy N --tricky N` for a sample), writes `logs/eval_run.jsonl` and `logs/eval_run.md` |
 | `tests/test_offline.py` | Unit tests with a scripted fake LLM (success, retry, give-up, schema) |
 
 ## Prompt design
@@ -97,10 +97,12 @@ Verifier
 - **Feedback on retry.** The details of the failed checks are passed to both the planner and the executor on the next attempt, so a retry is a correction, not a re-roll.
 - **Cheap checks first.** If the Python recheck already failed, the verifier LLM call is skipped, since we will retry anyway. This matters on free-tier rate limits.
 
-**What didn't work well / risks**
+**What didn't work well / what I ran into**
+- The first free model I picked (`llama-3.3-70b-instruct:free`) had been removed from OpenRouter, and Gemma 4's free provider returned 429 rate-limit errors. Model ids are configuration (`LLM_MODEL`), so switching to `z-ai/glm-5.3:free` needed no code change.
+- Reasoning models put their thinking around the JSON (`<think>…</think>` in Qwen-style models, `<|content_thinking|>…<|content_text|>` in Inkling 2 Mini served raw by mlx-lm). The thinking itself can contain braces, so "take the first {…}" broke; `parse_json` now drops the thinking block first. Each format has an offline test.
+- Reasoning models can loop; every call is capped with `LLM_MAX_TOKENS` and `reasoning_effort=low` is passed where the chat template supports it.
 - A single prompt that plans and solves together tends to write the plan after the fact to justify its answer. Splitting the phases avoids that.
 - Free-text answers are hard to compare exactly ("3h 35m" vs "215 minutes"), so the verifier compares meaning, and the test suite uses a list of accepted forms.
-- Small models sometimes return prose around the JSON. `parse_json` takes the outermost object, and the client retries on unparseable output.
 
 **With more time**
 - Typed outputs (JSON schema / function calling) instead of parsing text.
@@ -116,4 +118,8 @@ Verifier
 
 ## Example run logs
 
-See `logs/eval_run.md` (summary table) and `logs/eval_run.jsonl` (full JSON per question).
+`logs/eval_run.md` is the summary table, `logs/eval_run.jsonl` has the full JSON per question (question, final output, verifier passed, retried).
+
+Latest run: **Inkling 2 Mini, 3-bit MLX, running locally** on a MacBook Pro M5 Pro: **13/13 correct, 0 retries**, about 34 s per question (3 LLM calls each). The same agent also ran on OpenRouter (`z-ai/glm-5.3:free`) for spot checks.
+
+**Debugging:** every LLM call is traced to `logs/llm_trace.jsonl` (exact request, raw response including thinking, parsed JSON, token usage, latency, errors); `logs/agent.log` has one line per attempt (plan, working notes, checks). Both are git-ignored except the eval logs.
