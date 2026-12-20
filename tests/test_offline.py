@@ -22,7 +22,7 @@ class FakeLLM:
         return self.replies.pop(0)
 
 
-PLAN = {"plan": ["extract", "compute", "check"]}
+STEPS = ["extract", "compute", "check"]
 GOOD_EXEC = {"working": "x", "calculations": [{"description": "total", "expression": "3+2*3", "result": 9}],
              "answer": "9 apples", "explanation": "3 red + 6 green."}
 BAD_MATH = {"working": "x", "calculations": [{"description": "total", "expression": "3+2*3", "result": 12}],
@@ -30,8 +30,9 @@ BAD_MATH = {"working": "x", "calculations": [{"description": "total", "expressio
 PASS = {"independent_answer": "9", "matches": True, "issues": [], "verdict": "pass"}
 FAIL = {"independent_answer": "9", "matches": False, "issues": ["answer is wrong"], "verdict": "fail"}
 Q = "Alice has 3 red apples and twice as many green. Total?"
-FULL = {"kind": "problem", "parts": [{"question": Q, "route": "full"}]}
-SIMPLE = {"kind": "problem", "parts": [{"question": "What is 3+2*3?", "route": "simple"}]}
+FULL = {"kind": "problem", "parts": [{"question": Q, "route": "full", "plan": STEPS}]}
+SIMPLE = {"kind": "problem", "parts": [{"question": "What is 3+2*3?", "route": "simple", "plan": []}]}
+PLAN = FULL  # what the planner returns on a re-plan
 
 
 class ToolsTest(unittest.TestCase):
@@ -56,27 +57,27 @@ class ToolsTest(unittest.TestCase):
 
 class AgentFlowTest(unittest.TestCase):
     def test_success_first_try(self):
-        out = solve(Q, llm=FakeLLM([FULL, PLAN, GOOD_EXEC, PASS]))
+        out = solve(Q, llm=FakeLLM([FULL, GOOD_EXEC, PASS]))
         self.assertEqual(out["status"], "success")
         self.assertEqual(out["answer"], "9 apples")
         self.assertEqual(out["metadata"]["retries"], 0)
 
     def test_python_catches_bad_math_then_retry_succeeds(self):
-        # bad math fails the arithmetic check, so the verifier LLM is skipped (2 calls), then a clean attempt (3 calls)
-        llm = FakeLLM([FULL, PLAN, BAD_MATH, PLAN, GOOD_EXEC, PASS])
+        # plan+bad math (verifier skipped: 2 calls), then re-plan + execute + verify (3 calls)
+        llm = FakeLLM([FULL, BAD_MATH, PLAN, GOOD_EXEC, PASS])
         out = solve(Q, llm=llm)
         self.assertEqual(out["status"], "success")
         self.assertEqual(out["metadata"]["retries"], 1)
-        self.assertEqual(llm.calls, 6)
+        self.assertEqual(llm.calls, 5)
 
     def test_gives_up_after_max_retries(self):
-        out = solve(Q, llm=FakeLLM([FULL] + [PLAN, GOOD_EXEC, FAIL] * 3), max_retries=2)
+        out = solve(Q, llm=FakeLLM([FULL, GOOD_EXEC, FAIL] + [PLAN, GOOD_EXEC, FAIL] * 2), max_retries=2)
         self.assertEqual(out["status"], "failed")
         self.assertEqual(out["answer"], "")
         self.assertIn("llm_verifier", out["reasoning_visible_to_user"])
 
     def test_output_matches_schema(self):
-        out = solve(Q, llm=FakeLLM([FULL, PLAN, GOOD_EXEC, PASS]))
+        out = solve(Q, llm=FakeLLM([FULL, GOOD_EXEC, PASS]))
         self.assertEqual(set(out), {"answer", "status", "reasoning_visible_to_user", "metadata"})
         self.assertTrue({"plan", "checks", "retries"} <= set(out["metadata"]))
         for c in out["metadata"]["checks"]:
@@ -88,7 +89,7 @@ class AgentFlowTest(unittest.TestCase):
         out = solve("What is 3+2*3?", llm=llm)
         self.assertEqual(out["status"], "success")
         self.assertEqual(out["metadata"]["route"], "simple")
-        self.assertEqual(llm.calls, 2)  # router + executor, no planner, no LLM verifier
+        self.assertEqual(llm.calls, 2)  # planner + executor, no LLM verifier
 
     def test_not_a_problem_stops_early(self):
         llm = FakeLLM([{"kind": "not_a_problem", "message": "I solve math problems."}])
@@ -117,13 +118,18 @@ class AgentFlowTest(unittest.TestCase):
         good = {"calculations": [], "answer": "x = 6, y = 4", "explanation": "-",
                 "equations": ["x + y = 10", "x - y = 2"], "solution": {"x": 6, "y": 4}}
         bad = dict(good, answer="x = 7, y = 3", solution={"x": 7, "y": 3})
-        route = {"kind": "problem", "parts": [{"question": "x+y=10, x-y=2", "route": "full"}]}
-        out = solve("x+y=10, x-y=2", llm=FakeLLM([route, PLAN, bad, PLAN, good, PASS]))
+        route = {"kind": "problem", "parts": [{"question": "x+y=10, x-y=2", "route": "full", "plan": STEPS}]}
+        out = solve("x+y=10, x-y=2", llm=FakeLLM([route, bad, PLAN, good, PASS]))
         self.assertEqual(out["status"], "success")
         self.assertEqual(out["answer"], "x = 6, y = 4")
         self.assertEqual(out["metadata"]["retries"], 1)
 
-    def test_router_failure_falls_back_to_full(self):
+    def test_full_path_is_three_calls(self):
+        llm = FakeLLM([FULL, GOOD_EXEC, PASS])
+        solve(Q, llm=llm)
+        self.assertEqual(llm.calls, 3)  # planner (also routes) + executor + verifier
+
+    def test_planner_failure_falls_back_to_full(self):
         class Flaky(FakeLLM):
             def chat_json(self, system, user):
                 if self.calls == 0:
@@ -131,7 +137,7 @@ class AgentFlowTest(unittest.TestCase):
                     from reasoner.llm import LLMError
                     raise LLMError("down")
                 return super().chat_json(system, user)
-        out = solve(Q, llm=Flaky([PLAN, GOOD_EXEC, PASS]))
+        out = solve(Q, llm=Flaky([GOOD_EXEC, PASS]))
         self.assertEqual(out["status"], "success")
         self.assertEqual(out["metadata"]["route"], "full")
 
